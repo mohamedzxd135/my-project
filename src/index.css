@@ -1,0 +1,91 @@
+@import "tailwindcss";
+
+:root { --gold: #f2c75c; --ink: #3a2410; --parch1: #f6e8c3; --parch2: #e3c68a; --wood: #5a3a1c; }
+html, body, #root { height: 100%; margin: 0; overflow: hidden; background: #0b0e14; touch-action: none; overscroll-behavior: none; }
+body { font-family: 'Cairo', 'Segoe UI', Tahoma, 'Noto Naskh Arabic', sans-serif; color: #f6e8c3; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: none; overscroll-behavior: none; }
+canvas.game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; -webkit-user-select: none; user-select: none; }
+
+.hud-card { background: linear-gradient(180deg, rgba(40,26,12,.82), rgba(22,14,6,.82)); border: 2px solid #b8893a; border-radius: 14px; box-shadow: 0 4px 18px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,220,150,.15); backdrop-filter: blur(3px); }
+.parch { background: radial-gradient(ellipse at 30% 20%, #fbefd0 0%, #f0dcaa 45%, #e0c286 100%); color: var(--ink); border: 4px solid #6a4521; border-radius: 16px; box-shadow: 0 0 0 2px #c9a05a inset, 0 20px 60px rgba(0,0,0,.6); }
+.parch h2, .parch h3 { color: #5a2a0c; }
+.btn { background: linear-gradient(180deg, #e8b84a, #b98420); color: #2a1604; border: 2px solid #6a4210; border-radius: 10px; padding: 6px 14px; font-weight: 800; cursor: pointer; box-shadow: 0 3px 0 #6a4210, 0 6px 12px rgba(0,0,0,.3); transition: transform .08s, filter .15s; }
+.btn:hover:not(:disabled) { filter: brightness(1.12); transform: translateY(-1px); }
+.btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #6a4210; }
+.btn:disabled { filter: grayscale(.8) brightness(.8); cursor: not-allowed; opacity: .7; }
+.btn-green { background: linear-gradient(180deg, #7ac45a, #3f8a2a); border-color: #1f4a14; box-shadow: 0 3px 0 #1f4a14, 0 6px 12px rgba(0,0,0,.3); color: #fff; }
+.btn-red { background: linear-gradient(180deg, #d86a5a, #a02a1a); border-color: #5a1208; box-shadow: 0 3px 0 #5a1208; color: #fff; }
+.btn-dark { background: linear-gradient(180deg, #5a4028, #3a2814); border-color: #1a0e04; color: #f6e8c3; box-shadow: 0 3px 0 #1a0e04; }
+.tab { padding: 6px 16px; border-radius: 10px 10px 0 0; font-weight: 800; cursor: pointer; color: #5a2a0c; background: rgba(120,80,30,.18); border: 2px solid transparent; }
+.tab.on { background: #fbefd0; border-color: #6a4521; border-bottom-color: transparent; }
+.row { display: grid; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; background: rgba(255,250,230,.55); border: 1px solid rgba(106,69,33,.3); }
+.row:hover { background: rgba(255,250,230,.85); }
+.chip { display:inline-block; font-size: 11px; font-weight: 800; padding: 1px 7px; border-radius: 99px; }
+.scroll { scrollbar-width: thin; scrollbar-color: #8a5a2a transparent; }
+@keyframes pop { from { transform: translateY(8px) scale(.97) } to { transform: none } }
+.pop { animation: pop .18s ease-out; }
+@keyframes toastIn { from { transform: translateY(-14px); opacity: 0 } to { transform: none; opacity: 1 } }
+.toast { animation: toastIn .25s ease-out; }
+@keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(242,199,92,.6) } 50% { box-shadow: 0 0 0 10px rgba(242,199,92,0) } }
+.pulse { animation: pulse 1.6s infinite; }
+.emo { font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', 'Twemoji Mozilla', sans-serif; font-style: normal; }
+.ico-fb { font-size: .68em; font-weight: 900; letter-spacing: -.02em; opacity: .95; white-space: nowrap; }
+.title-glow { text-shadow: 0 0 24px rgba(242,199,92,.7), 0 4px 0 #6a4210, 0 8px 24px rgba(0,0,0,.8); }
+.joy { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* اللوحات وحدها هي اللي تتمرّر */
+.panel-body, .scroll { touch-action: pan-y; }
+
+/* ============================================================ تخطيط الواجهة
+   شبكة واحدة: الزوايا الأربع لا تتراكب أبداً، والوسط للرسائل والأزرار. */
+.hud {
+  position: fixed; inset: 0; z-index: 20; pointer-events: none; direction: ltr;
+  display: grid; gap: var(--gap, 8px); padding: var(--gap, 8px);
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, auto);
+  grid-template-rows: minmax(0, auto) minmax(0, 1fr) minmax(0, auto);
+  grid-template-areas: "tl . tr" ". . ." "bl bc br";
+}
+.hud > * { min-width: 0; min-height: 0; }
+.hud-tl { grid-area: tl; display: flex; flex-direction: column; gap: var(--gap, 8px); align-items: flex-start; max-width: 52vw; }
+.hud-tr { grid-area: tr; display: flex; flex-direction: column; gap: var(--gap, 8px); align-items: flex-end; }
+.hud-br { grid-area: br; display: flex; flex-direction: column; gap: var(--gap, 8px); align-items: flex-end; justify-content: flex-end; }
+.hud-bl { grid-area: bl; display: flex; align-items: flex-end; justify-content: flex-start; }
+.hud-bc { grid-area: bc; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; padding-bottom: 2px; }
+.hud-layer { position: fixed; inset: 0; z-index: 20; pointer-events: none; direction: ltr; }
+.hud-block { pointer-events: auto; }
+.hud-bl > * { touch-action: none; }
+
+/* بطاقات الشريط: هوامش وخطوط تتقلّص على الشاشات القصيرة */
+.hud-card { line-height: 1.35; }
+.hud-card > * { min-width: 0; }
+.hud-card span { overflow-wrap: anywhere; }
+.hud-toasts { position: fixed; left: 50%; bottom: 26%; transform: translateX(-50%); z-index: 26; display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: min(86vw, 520px); pointer-events: none; }
+html[data-ui="compact"] .hud-card { border-width: 1.5px; border-radius: 11px; }
+html[data-ui="compact"] .row { padding: 3px 7px; gap: 6px; }
+html[data-ui="compact"] .btn { padding: 4px 10px; }
+html[data-ui="compact"] .tab { padding: 4px 11px; }
+html[data-ui="compact"] .chip { font-size: 10px; padding: 0 5px; }
+
+/* لوحة عامة: لا تخرج عن الشاشة مهما صغرت، والمحتوى وحده يتحرك */
+.panel { max-height: calc(100dvh - 2 * var(--gap, 8px)); overflow: hidden; }
+.panel-body { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding-bottom: 6px !important; }
+.panel-body::-webkit-scrollbar { width: 9px; height: 9px; }
+.panel-body::-webkit-scrollbar-track { background: rgba(106,69,33,.14); border-radius: 99px; }
+.panel-body::-webkit-scrollbar-thumb { background: #8a5a2a; border-radius: 99px; }
+/* ظل سفلي يقول «في المزيد» بدل أن يبدو النص مقطوعاً */
+.panel-fade { position: absolute; left: 0; right: 0; bottom: 0; height: 30px; pointer-events: none; background: linear-gradient(to top, rgba(224,194,134,.98) 20%, rgba(224,194,134,0)); }
+.panel-fade::after { content: '⌄'; position: absolute; left: 50%; bottom: -2px; transform: translateX(-50%); font-size: 16px; font-weight: 900; color: #7a2a0c; opacity: .75; }
+/* الحوار: لا يطلع عن الشاشة، والنص وحده يتحرك، والأزرار كاملة داخل اللوحة */
+.dlg-panel { max-height: calc(100dvh - 2 * var(--gap, 8px)); overflow: hidden; }
+.dlg-text { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.dlg-choices .btn { white-space: normal; overflow-wrap: anywhere; word-break: break-word; text-align: center; line-height: 1.4; min-width: 0; flex: 1 1 auto; }
+.map-canvas { width: min(100%, 62vh, 52vw); height: auto; aspect-ratio: 1; }
+html[data-ui="compact"] .map-canvas { width: min(100%, 58vh, 50vw); }
+
+/* ============================================================ المؤشرات على الأهداف
+   سهم على الهدف + مسافة حيّة، ويتحوّل إلى سهم على حافة الشاشة حين يكون الهدف خارج الرؤية */
+.ping { position: fixed; left: 0; top: 0; will-change: transform; pointer-events: none; }
+.ping-chip { display: flex; align-items: center; gap: 5px; white-space: nowrap; border: 2px solid #b8893a; border-radius: 999px; background: rgba(30,20,8,.86); color: #f6e8c3; font-weight: 800; font-size: 11px; padding: 2px 8px; box-shadow: 0 3px 12px rgba(0,0,0,.5); }
+.ping-ico { font-size: 12px; line-height: 1; }
+.ping-dist { color: #f2c75c; font-variant-numeric: tabular-nums; }
+.ping-arrow { position: absolute; left: 50%; top: -18px; width: 0; height: 0; margin-left: -8px; border-left: 8px solid transparent; border-right: 8px solid transparent; border-bottom: 13px solid #f2c75c; filter: drop-shadow(0 2px 3px rgba(0,0,0,.6)); }
+.ping-edge .ping-chip { border-color: #f2c75c; background: rgba(58,36,16,.92); }
+html[data-ui="compact"] .ping-chip { font-size: 10px; padding: 1px 6px; }
