@@ -1,0 +1,187 @@
+name: بناء APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: بناء نسخة debug
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: تنزيل الكود
+        uses: actions/checkout@v7
+
+      - name: تحديد مكان المشروع
+        run: |
+          set -euo pipefail
+          DIR=""
+          if [ -f package.json ] && [ -f capacitor.config.json ]; then
+            DIR="."
+          else
+            CFG="$(find . -name capacitor.config.json -not -path '*/node_modules/*' -not -path './.git/*' | head -n 1)"
+            if [ -n "$CFG" ]; then
+              DIR="$(dirname "$CFG")"
+            fi
+          fi
+          if [ -z "$DIR" ] || [ ! -f "$DIR/package.json" ]; then
+            echo "::error::مش لاقي ملفات المشروع (package.json و capacitor.config.json). اتأكد إنهم مرفوعين في الريبو."
+            exit 1
+          fi
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "المشروع في: $DIR"
+
+      - name: تجهيز Node 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: '**/package-lock.json'
+
+      - name: تجهيز Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: تجهيز Android SDK
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "المنصات الموجودة على الجهاز:"
+          ls "$SDK/platforms" 2>/dev/null || true
+          echo "أدوات البناء الموجودة:"
+          ls "$SDK/build-tools" 2>/dev/null || true
+
+          SDKMANAGER=""
+          for c in "$SDK/cmdline-tools/latest/bin/sdkmanager" "$SDK/cmdline-tools/bin/sdkmanager"; do
+            if [ -x "$c" ]; then SDKMANAGER="$c"; break; fi
+          done
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::مفيش sdkmanager على الجهاز. دي مشكلة في بيئة التشغيل (runner)، مش في مشروعك. جرّب تشغّل البناء تاني."
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+
+          if [ -d "$SDK/platforms/android-37" ] || [ -d "$SDK/platforms/android-37.0" ]; then
+            echo "منصة أندرويد 37 موجودة بالفعل."
+          else
+            echo "بنثبّت منصة أندرويد 37."
+            "$SDKMANAGER" --install "platforms;android-37.0" || echo "::warning::تعذّر تثبيت المنصة، هنكمّل باللي موجود."
+          fi
+
+          if [ -d "$SDK/build-tools/37.0.0" ]; then
+            echo "أدوات البناء 37.0.0 موجودة بالفعل."
+          else
+            echo "بنثبّت أدوات البناء 37.0.0."
+            "$SDKMANAGER" --install "build-tools;37.0.0" || echo "::warning::تعذّر تثبيت أدوات البناء، هنكمّل باللي موجود."
+          fi
+
+      - name: تنزيل الحزم
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -euo pipefail
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: تجهيز Capacitor
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -euo pipefail
+          HAS_CAP="$(node -e "const p=require('./package.json');const d=Object.assign({},p.dependencies,p.devDependencies);process.stdout.write(d['@capacitor/core']&&d['@capacitor/cli']?'1':'0')")"
+          if [ "$HAS_CAP" = "1" ]; then
+            echo "Capacitor موجود في package.json."
+          else
+            echo "بنضيف Capacitor كأداة بناء، من غير ما نلمس package.json."
+            npm install --no-save --no-package-lock @capacitor/core@^9 @capacitor/cli@^9 @capacitor/android@^9
+          fi
+
+      - name: تحديد جذر الموقع
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -euo pipefail
+          webdir() { node -e "const c=require('./capacitor.config.json');process.stdout.write(String(c.webDir||''))"; }
+          setweb() {
+            node -e "const fs=require('fs');const p='capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.webDir=process.argv[1];fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n');" "$1"
+          }
+          WEB="$(webdir)"
+          echo "webDir في الإعدادات: $WEB"
+          if [ -n "$WEB" ] && [ "$WEB" != "." ] && [ "$WEB" != "./" ] && [ -f "$WEB/index.html" ]; then
+            echo "جذر الموقع جاهز: $WEB"
+            exit 0
+          fi
+
+          HAS_BUILD="$(node -e "const p=require('./package.json');process.stdout.write(p.scripts&&p.scripts.build?'1':'0')")"
+          if [ "$HAS_BUILD" = "1" ]; then
+            echo "بنبني المشروع الأول."
+            npm run build
+            for d in dist build out; do
+              if [ -f "$d/index.html" ]; then
+                setweb "$d"
+                echo "جذر الموقع بعد البناء: $d"
+                exit 0
+              fi
+            done
+            echo "::error::البناء خلص بس مفيش dist/index.html ولا build/index.html. شوف إعدادات البناء بتاعتك."
+            exit 1
+          fi
+
+          echo "مفيش خطوة بناء، فبناخد ملفات المشروع زي ما هي، من غير node_modules و android."
+          rm -rf .capacitor-web && mkdir -p .capacitor-web
+          find . -mindepth 1 -maxdepth 1 \
+            ! -name node_modules ! -name android ! -name .git ! -name .github \
+            ! -name .capacitor-web ! -name .capacitor \
+            ! -name capacitor.config.json ! -name package.json ! -name package-lock.json \
+            ! -name README.md ! -name .gitignore \
+            -exec cp -a {} .capacitor-web/ \;
+          setweb ".capacitor-web"
+          echo "جذر الموقع: .capacitor-web"
+
+      - name: تجهيز مشروع أندرويد
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -euo pipefail
+          if [ -d android ]; then
+            echo "مجلد android موجود، مش هنضيفه من تاني."
+          else
+            npx cap add android
+          fi
+          npx cap sync android
+          chmod +x android/gradlew
+
+      - name: بناء الـ APK
+        working-directory: ${{ env.PROJECT_DIR }}/android
+        run: ./gradlew assembleDebug --no-daemon --console=plain
+
+      - name: التأكد إن الـ APK اتعمل
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -euo pipefail
+          ls -lh android/app/build/outputs/apk/debug/
+          test -f android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: رفع الـ APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-debug-apk
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
